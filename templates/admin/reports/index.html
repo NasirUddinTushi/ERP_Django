@@ -1,0 +1,212 @@
+{% extends "admin/base_site.html" %}
+{% block title %}Reports | Admin{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+  #content,.container,.container-fluid{max-width:none!important;width:100%!important}
+  :root{
+    --card-bg:var(--body-bg);
+    --card-br:var(--border-color);
+    --muted:.72;
+    --shadow:0 1px 6px rgba(0,0,0,.10);
+    --ring:0 0 0 .18rem rgba(99,102,241,.25);
+
+    /* নতুন: ইনপুটের ব্যাকগ্রাউন্ড/বর্ডার কনট্রাস্ট */
+    --input-bg-light: rgba(0,0,0,.04);
+    --input-bg-dark:  rgba(255,255,255,.06);
+    --input-br-light: rgba(0,0,0,.12);
+    --input-br-dark:  rgba(255,255,255,.14);
+    --ph-light: rgba(0,0,0,.50);
+    --ph-dark:  rgba(255,255,255,.60);
+  }
+  .wrap{max-width:1320px;margin:0 auto;padding:18px 20px 28px}
+  .grid{display:grid;gap:16px;grid-template-columns:260px 1fr}
+  @media (max-width:1000px){.grid{grid-template-columns:1fr}}
+
+  .panel{border:1px solid var(--card-br);background:var(--card-bg);border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
+  .ph{padding:12px 16px;border-bottom:1px solid var(--card-br);font-weight:600}
+  .pb{padding:16px}
+  .muted{opacity:var(--muted)} .tiny{font-size:.85rem}
+
+  /* বাম পাশের রিপোর্ট মেনু */
+  .list a{display:block;padding:10px 12px;border-bottom:1px solid var(--card-br);text-decoration:none;color:inherit;cursor:pointer}
+  .list a.active{background:var(--primary-bg,#1118270d)}
+  .list{position:sticky;top:16px;max-height:calc(100vh - 140px);overflow:auto}
+
+  /* ফিল্টার গ্রিড + ইনপুট — কনট্রাস্টেড ব্যাকগ্রাউন্ড/বর্ডার, স্পষ্ট placeholder  */
+  .fgrid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+  .field{display:flex;flex-direction:column;gap:6px}
+  .field label{font-size:.85rem;opacity:.85}
+
+  /* ডিফল্ট (সিস্টেম থিম) */
+  .field input,.field select{
+    padding:12px 14px;border-radius:12px;outline:none;
+    border:1px solid var(--input-br-light);
+    background:var(--input-bg-light);
+    color:inherit;min-height:42px;
+  }
+  .field input::placeholder,.field select::placeholder{color:var(--ph-light)}
+  .field input:focus,.field select:focus{box-shadow:var(--ring);border-color:#6366f1;background:var(--input-bg-light)}
+
+  /* ডার্ক থিম */
+  @media (prefers-color-scheme: dark){
+    .field input,.field select{
+      border-color:var(--input-br-dark);
+      background:var(--input-bg-dark);
+    }
+    .field input::placeholder,.field select::placeholder{color:var(--ph-dark)}
+    .field input:focus,.field select:focus{background:var(--input-bg-dark)}
+  }
+
+  .actions{margin-top:8px;display:flex;gap:10px;align-items:center}
+  .btn{border:1px solid var(--card-br);background:var(--card-bg);padding:9px 14px;border-radius:10px;cursor:pointer}
+  .btn-primary{background:#6366f1;color:white;border-color:#6366f1}
+  .btn-ghost{background:transparent}
+
+  .table{width:100%;border-collapse:collapse;margin-top:10px}
+  .table th,.table td{padding:10px 12px;border-bottom:1px solid var(--card-br)}
+  .text-end{text-align:right}
+</style>
+
+{% endblock %}
+
+{% block content %}
+<div class="wrap">
+  <div class="grid">
+    <!-- left menu -->
+    <div class="panel">
+      <div class="ph">Reports</div>
+      <div class="pb list" id="reportMenu">
+        <a data-key="ledger_detail" class="active">Ledger Detail</a>
+        <a data-key="payment_list">Payment Voucher List</a>
+        <a data-key="receipt_list">Receipt Voucher List</a>
+        <a data-key="purchase_list">Purchase Voucher List</a>
+        <a data-key="sales_list">Sales Voucher List</a>
+        <a data-key="stock_current">Product Current Stock</a>
+        <a data-key="pl_summary">Net Profit &amp; Loss</a>
+        <a data-key="sales_analysis">Sales Analysis</a>
+      </div>
+    </div>
+
+    <!-- right content -->
+    <div class="panel">
+      <div class="ph" id="title">Ledger Detail</div>
+      <div class="pb">
+        <div id="filters" class="fgrid"></div>
+        <div class="actions">
+          <button id="btnView" class="btn btn-primary">View Report</button>
+          <button id="btnExport" class="btn">Export CSV</button>
+          <span class="tiny muted" id="stamp">—</span>
+        </div>
+        <div id="result" style="margin-top:14px"><span class="tiny muted">Use “View Report”.</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block footer %}{{ block.super }}
+<script>
+  // --- Report registry: config = title + fields + api + render(+afterRender)
+  const R = {
+    ledger_detail:{title:"Ledger Detail",
+      fields:[{name:"ledger",label:"Ledger Name",type:"text"}],
+      api:p=>`/api/reports/ledger/detail/?ledger=${encodeURIComponent(p.ledger||"")}`,
+      render:rows=>tbl(["Date","Voucher","Narration","Debit","Credit","Balance"], rows.map(r=>[r.date,r.voucher_no,r.narration,n(r.debit),n(r.credit),n(r.balance)]))
+    },
+    payment_list:{title:"Payment Voucher List",
+      fields:[{name:"start",label:"Start Date",type:"date"},{name:"end",label:"End Date",type:"date"},{name:"ledger",label:"Ledger",type:"text"}],
+      api:p=>`/api/reports/payment/list/?start=${p.start||""}&end=${p.end||""}&ledger=${encodeURIComponent(p.ledger||"")}`,
+      render:r=>tbl(["Date","Vh No","Ledger","Mode","Amount"], r.map(x=>[x.date,x.vh_no,x.ledger,x.mode,n(x.amount)]))
+    },
+    receipt_list:{title:"Receipt Voucher List",
+      fields:[{name:"start",label:"Start Date",type:"date"},{name:"end",label:"End Date",type:"date"}],
+      api:p=>`/api/reports/receipt/list/?start=${p.start||""}&end=${p.end||""}`,
+      render:r=>tbl(["Date","Vh No","Ledger","Mode","Amount"], r.map(x=>[x.date,x.vh_no,x.ledger,x.mode,n(x.amount)]))
+    },
+    purchase_list:{title:"Purchase Voucher List",
+      fields:[{name:"start",label:"Start Date",type:"date"},{name:"end",label:"End Date",type:"date"}],
+      api:p=>`/api/reports/purchase/list/?start=${p.start||""}&end=${p.end||""}`,
+      render:r=>tbl(["Date","Vh No","Supplier","Qty","Amount"], r.map(x=>[x.date,x.vh_no,x.ledger,n(x.total_qty),n(x.total_amount)]))
+    },
+    sales_list:{title:"Sales Voucher List",
+      fields:[{name:"start",label:"Start Date",type:"date"},{name:"end",label:"End Date",type:"date"}],
+      api:p=>`/api/reports/sales/list/?start=${p.start||""}&end=${p.end||""}`,
+      render:r=>tbl(["Date","Vh No","Customer","Qty","Amount"], r.map(x=>[x.date,x.vh_no,x.ledger,n(x.total_qty),n(x.total_amount)]))
+    },
+    stock_current:{title:"Product Current Stock",
+      fields:[{name:"group",label:"Group",type:"text"},{name:"brand",label:"Brand",type:"text"},{name:"product",label:"Product",type:"text"}],
+      api:p=>`/api/reports/stock/product-current/?group=${encodeURIComponent(p.group||"")}&brand=${encodeURIComponent(p.brand||"")}&product=${encodeURIComponent(p.product||"")}`,
+      render:r=>tbl(["Product","Group","Brand","Qty","UoM"], r.map(x=>[x.product,x.group,x.brand,n(x.qty),x.unit]))
+    },
+    pl_summary:{title:"Net Profit & Loss",
+      fields:[{name:"start",label:"Start Date",type:"date"},{name:"end",label:"End Date",type:"date"}],
+      api:p=>`/api/reports/profit-loss/?start=${p.start||""}&end=${p.end||""}`,
+      render:r=>tbl(["Sales","COGS","Gross Profit","Expenses","Net Profit"], [[n((r||{}).sales),n((r||{}).cogs),n((r||{}).gross_profit),n((r||{}).expenses),n((r||{}).net_profit)]])
+    },
+    sales_analysis:{title:"Sales Analysis (Monthly)",
+      fields:[{name:"start",label:"Start Date",type:"date"},{name:"end",label:"End Date",type:"date"}],
+      api:p=>`/api/reports/sales/analysis/?type=monthly&start=${p.start||""}&end=${p.end||""}`,
+      render:rows=>`<div style="width:100%"><canvas id="sa" height="120"></canvas></div>`,
+      afterRender:rows=>{
+        new Chart(document.getElementById("sa"), {type:"bar",
+          data:{labels:rows.map(x=>x.month),datasets:[{label:"Sales",data:rows.map(x=>x.total)}]},
+          options:{responsive:true,plugins:{legend:{display:false}}}
+        });
+      }
+    },
+  };
+
+  // helpers
+  const $=s=>document.querySelector(s), n=x=>Number(x||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  async function j(u){const r=await fetch(u,{headers:{'X-Requested-With':'XMLHttpRequest'}}); if(!r.ok) throw new Error(await r.text()); return r.json();}
+  function tbl(h,rows){let thead=`<thead><tr>${h.map(c=>`<th>${c}</th>`).join("")}</tr></thead>`;
+    let body=rows.length? rows.map(r=>`<tr>${r.map((c,i)=>`<td ${i===r.length-1?'class="text-end"':''}>${c??""}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${h.length}" class="tiny muted">No data</td></tr>`;
+    return `<table class="table">${thead}<tbody>${body}</tbody></table>`;
+  }
+
+  // wire up
+  const menu=$("#reportMenu"), filters=$("#filters"), out=$("#result"), title=$("#title"), stamp=$("#stamp");
+  let key="ledger_detail";
+
+  function paintFilters(cfg){
+    filters.innerHTML="";
+    (cfg.fields||[]).forEach(f=>{
+      const div=document.createElement("div"); div.className="field";
+      const lab=document.createElement("label"); lab.textContent=f.label;
+      const inp=document.createElement("input"); inp.type=f.type||"text"; inp.id=`f_${f.name}`;
+      div.append(lab,inp); filters.append(div);
+    });
+  }
+  function values(cfg){const p={}; (cfg.fields||[]).forEach(f=>p[f.name]=($("#f_"+f.name)||{}).value||""); return p;}
+
+  async function run(){
+    const cfg=R[key];
+    const data=await j(cfg.api(values(cfg)));
+    const rows=Array.isArray(data.data)?data.data:(data.data?.rows||data.data||[]);
+    out.innerHTML = cfg.render? cfg.render(rows) : `<pre>${JSON.stringify(rows,null,2)}</pre>`;
+    if(cfg.afterRender) cfg.afterRender(rows);
+    stamp.textContent="Updated: "+new Date().toLocaleString();
+  }
+
+  menu.addEventListener("click",e=>{
+    if(e.target.tagName!=="A") return;
+    menu.querySelectorAll("a").forEach(a=>a.classList.remove("active"));
+    e.target.classList.add("active");
+    key=e.target.dataset.key;
+    const cfg=R[key]; title.textContent=cfg.title; paintFilters(cfg);
+    out.innerHTML='<span class="tiny muted">Use “View Report”.</span>';
+  });
+
+  $("#btnView").addEventListener("click", run);
+  $("#btnExport").addEventListener("click", ()=>{
+    const rows=[...out.querySelectorAll("table tr")].map(tr=>[...tr.children].map(td=>`"${td.innerText.replace(/"/g,'""')}"`).join(",")).join("\n");
+    const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([rows],{type:"text/csv;charset=utf-8;"})); a.download=`${key}.csv`; a.click();
+  });
+
+  // boot
+  paintFilters(R[key]);
+</script>
+{% endblock %}

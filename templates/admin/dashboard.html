@@ -1,0 +1,118 @@
+{% extends "admin/base_site.html" %}
+{% block title %}Dashboard | Admin{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+  #content,.content,.container,.container-fluid,main[role="main"]{max-width:none!important;width:100%!important}
+  :root{ --card-bg:var(--body-bg); --card-br:var(--border-color); --muted:.72; --shadow:0 1px 6px rgba(0,0,0,.10); --ring:0 0 0 .18rem rgba(99,102,241,.25); }
+
+  .wrap{max-width:1400px;margin:0 auto;padding:18px 20px 28px}
+  .muted{opacity:var(--muted)}
+
+  .kpis{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+  .kpi{position:relative;border:1px solid var(--card-br);background:var(--card-bg);border-radius:16px;padding:16px 16px 12px;box-shadow:var(--shadow);overflow:hidden}
+  .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:8px;border-radius:16px 0 0 16px;background:linear-gradient(180deg,var(--a),var(--b))}
+  .kpi .ttl{font-size:.95rem}.kpi .val{font-size:2.15rem;font-weight:800;line-height:1.05;margin:.35rem 0 .2rem}
+  .kpi .lnk{font-size:.86rem}
+  .pay{--a:#06b6d4;--b:#22d3ee}.rec{--a:#16a34a;--b:#86efac}.sale{--a:#f59e0b;--b:#fde68a}.purc{--a:#ef4444;--b:#fca5a5}
+
+  .row2{display:grid;gap:16px;grid-template-columns:2fr 1fr;margin-top:16px}
+  @media (max-width:1100px){.row2{grid-template-columns:1fr}}
+  .row50{display:grid;gap:16px;grid-template-columns:1fr 1fr;margin-top:16px}
+  @media (max-width:900px){.row50{grid-template-columns:1fr}}
+
+  .card{border:1px solid var(--card-br);background:var(--card-bg);border-radius:16px;overflow:hidden;box-shadow:var(--shadow)}
+  .card-h{padding:12px 16px;border-bottom:1px solid var(--card-br);font-weight:600;display:flex;justify-content:space-between;align-items:center}
+  .card-b{padding:14px}
+
+  /* chart container must have height */
+  #chartMonthly{display:block;width:100%;min-height:260px}
+
+  .table{width:100%;border-collapse:collapse}
+  .table th,.table td{padding:8px 10px;border-bottom:1px solid var(--card-br)}
+  .text-end{text-align:right}
+</style>
+
+{% endblock %}
+
+{% block content %}
+<div class="wrap">
+
+  <!-- KPIs -->
+  <div class="kpis">
+    <div class="kpi pay">
+      <div class="ttl muted">Payment</div>
+      <div id="kpiPayments" class="val">0.00</div>
+      <a class="lnk muted" href="/api/reports/payment/list/">More info →</a>
+    </div>
+    <div class="kpi rec">
+      <div class="ttl muted">Received</div>
+      <div id="kpiReceipts" class="val">0.00</div>
+      <a class="lnk muted" href="/api/reports/receipt/list/">More info →</a>
+    </div>
+    <div class="kpi sale">
+      <div class="ttl muted">Sales</div>
+      <div id="kpiSales" class="val">0.00</div>
+      <a class="lnk muted" href="/api/reports/sales/list/">More info →</a>
+    </div>
+    <div class="kpi purc">
+      <div class="ttl muted">Purchase</div>
+      <div id="kpiPurchase" class="val">0.00</div>
+      <a class="lnk muted" href="/api/reports/purchase/list/">More info →</a>
+    </div>
+  </div>
+
+  <!-- Chart + Low stock -->
+  <div class="row2">
+    <div class="card">
+      <div class="card-h"><span>Last 7 day Chart</span><span id="lastUpdated" class="tiny muted">—</span></div>
+      <div class="card-b"><div style="width:100%"><canvas id="chartMonthly" height="120"></canvas></div></div>
+    </div>
+    <div class="card">
+      <div class="card-h">Low Stock</div>
+      <div class="card-b">
+        <table class="table">
+          <thead><tr><th>Product</th><th class="text-end">Qty</th></tr></thead>
+          <tbody id="tblLowStock"><tr><td colspan="2" class="tiny muted">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Receivable / Payable -->
+  <div class="row50">
+    <div class="card">
+      <div class="card-h">Receivables</div>
+      <div class="card-b"><table class="table tiny"><tbody id="listRece"><tr><td class="muted">—</td></tr></tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="card-h">Payables</div>
+      <div class="card-b"><table class="table tiny"><tbody id="listPay"><tr><td class="muted">—</td></tr></tbody></table></div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block footer %}{{ block.super }}
+<script>
+  const REFRESH_MS=30000, fmt=n=>Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const set=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v;}
+  async function get(u){const r=await fetch(u,{headers:{'X-Requested-With':'XMLHttpRequest'}}); if(!r.ok) throw new Error(await r.text()); return r.json();}
+
+  async function loadKPIs(){const {data}=await get("/api/dashboard/kpis/"); set("kpiPayments",fmt(data.total_payments)); set("kpiReceipts",fmt(data.total_receipts)); set("kpiSales",fmt(data.total_sales_amount)); set("kpiPurchase",fmt(data.total_purchase_amount));}
+
+  let chart; async function loadChart(){const {data}=await get("/api/dashboard/timeseries/?months=7"); const ctx=document.getElementById("chartMonthly");
+    if(!chart){chart=new Chart(ctx,{type:"line",data:{labels:data.labels,datasets:[{label:"Sales",data:data.sales,tension:.35},{label:"Purchase",data:data.purchase,tension:.35}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"top"}},interaction:{mode:"index",intersect:false}}});}
+    else{chart.data.labels=data.labels; chart.data.datasets[0].data=data.sales; chart.data.datasets[1].data=data.purchase; chart.update();}
+  }
+
+  async function loadLow(){const {data}=await get("/api/dashboard/stock-alerts/?threshold=5"); const tb=document.getElementById("tblLowStock"); tb.innerHTML=""; if(!data.length){tb.innerHTML="<tr><td colspan='2' class='tiny muted'>All good!</td></tr>";return;} data.forEach(x=>tb.insertAdjacentHTML("beforeend",`<tr><td>${x.product_name}</td><td class="text-end">${fmt(x.stock_qty)}</td></tr>`));}
+  async function loadRP(){const {data}=await get("/api/dashboard/receivables-payables/?limit=8"); const rl=document.getElementById("listRece"), pl=document.getElementById("listPay"); rl.innerHTML=""; pl.innerHTML=""; if(!data.receivables.length) rl.innerHTML="<tr><td class='muted'>—</td></tr>"; if(!data.payables.length) pl.innerHTML="<tr><td class='muted'>—</td></tr>"; data.receivables.forEach(x=>rl.insertAdjacentHTML("beforeend",`<tr><td>${x.ledger_name}</td><td class="text-end"><strong>${fmt(x.amount)}</strong></td></tr>`)); data.payables.forEach(x=>pl.insertAdjacentHTML("beforeend",`<tr><td>${x.ledger_name}</td><td class="text-end"><strong>${fmt(x.amount)}</strong></td></tr>`));}
+
+  async function loadAll(){await Promise.all([loadKPIs(),loadChart(),loadLow(),loadRP()]); set("lastUpdated",new Date().toLocaleString());}
+  document.addEventListener("DOMContentLoaded",()=>{loadAll(); setInterval(loadAll,REFRESH_MS);});
+</script>
+{% endblock %}
